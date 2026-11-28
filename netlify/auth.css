@@ -1,0 +1,8 @@
+.auth-shell{min-height:100dvh;display:grid;place-items:center;padding:24px}
+.auth-card{width:min(100%,420px);background:#fff;border:1px solid var(--line);border-top:4px solid var(--brand-green);border-radius:14px;padding:28px;box-shadow:var(--shadow)}
+.auth-card h1{font-size:2rem;margin-bottom:18px}
+.auth-card form{display:grid;gap:14px}
+.auth-card .button{width:100%}
+.auth-card [role=status]{margin-top:12px;font-size:.88rem}
+.auth-secondary{margin-top:12px}
+.netlify-signout{margin:8px 14px 12px}

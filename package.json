@@ -1,0 +1,22 @@
+{
+  "name": "sites-worker-esm-starter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bash scripts/build.sh",
+    "validate": "node scripts/validate-artifact.mjs",
+    "build:netlify": "node scripts/build-netlify.mjs",
+    "migrate:netlify": "node scripts/migrate-netlify.mjs"
+  },
+  "dependencies": {
+    "@libsql/client": "0.18.0",
+    "@netlify/blobs": "11.1.12",
+    "@netlify/identity": "2.0.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}
