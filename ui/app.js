@@ -517,6 +517,7 @@ function people() {
   const rows=state.directory.filter(p=>!filterValue('people-brand') || p.brand===filterValue('people-brand'));
   return title('People','View staff profiles, reporting lines and remaining annual leave.',
     '<div class="actions">'+button('Team leave balances','team-allowances')+
+    (staging && admin()?button('Import BrightHR CSV','people-import'):'')+
     (admin()?button('Add staff member','person-new',{kind:'primary',graphic:'plus'}):'')+'</div>')+
     '<div class="toolbar"><label class="year-select">Brand '+select('people-brand',brandNames.map(s=>[s,s]),filterValue('people-brand'),'All brands')+'</label>'+yearSelect()+'</div>'+
     panel('Staff directory',rows.length?table(['Staff member','Brand','Role','Line manager','Annual leave left','Status','Actions'],rows.map(p=>{
@@ -1238,6 +1239,94 @@ function personForm(p={}) {
       work_hours:Object.fromEntries(weekdays.map(([day])=>[day,form.get('work_hours_'+day)]))
     }),'Staff profile saved'));
 }
+function brightHrRows(text) {
+  const rows=[];
+  let row=[], value='', quoted=false;
+  for (let i=0; i<text.length; i++) {
+    const char=text[i];
+    if (char==='"') {
+      if (quoted && text[i+1]==='"') { value+='"'; i++; }
+      else quoted=!quoted;
+    } else if (!quoted && (char===',' || char==='\n' || char==='\r')) {
+      row.push(value.trim());
+      value='';
+      if (char!==',') {
+        if (row.some(Boolean)) rows.push(row);
+        row=[];
+        if (char==='\r' && text[i+1]==='\n') i++;
+      }
+    } else value+=char;
+  }
+  if (quoted) throw new Error('A quoted field is incomplete. Download the CSV again from BrightHR.');
+  row.push(value.trim());
+  if (row.some(Boolean)) rows.push(row);
+  const [header,...records]=rows;
+  if (!header?.includes('First name') || !header.includes('Last name') || records.some(record=>record.length!==header.length)) {
+    throw new Error('Choose a BrightHR Employees CSV containing First name and Last name.');
+  }
+  return records.map(record=>{
+    const data=Object.fromEntries(header.map((key,index)=>[key,record[index]]));
+    const emergencyName=[data['Primary emergency contact first name'],data['Primary emergency contact last name']].filter(Boolean).join(' ');
+    const emergencyPhone=data['Primary emergency contact mobile number'] || data['Primary emergency contact land line number'] || data['Primary emergency contact work number'];
+    return {
+      name:[data['First name'],data['Last name']].filter(Boolean).join(' '),
+      work_email:data['Work email'] || '',
+      title:data['Job title'] || '',phone:data['Mobile number'] || '',personal_email:data['Personal email address'] || '',
+      home_address:data['Full address'] || [data['Address 1'],data['Town city'],data['Postcode']].filter(Boolean).join(', '),
+      emergency_name:emergencyPhone?emergencyName:'',
+      emergency_phone:emergencyName?emergencyPhone || '':'',
+      emergency_relationship:emergencyName && emergencyPhone?data['Primary emergency contact relationship'] || '':''
+    };
+  });
+}
+function previewBrightHrImport(rows) {
+  const normalise=name=>name.trim().replace(/\s+/g,' ').toLowerCase();
+  const counts=new Map();
+  for (const row of rows) counts.set(normalise(row.name),(counts.get(normalise(row.name)) || 0)+1);
+  const matched=[], skipped=[];
+  for (const row of rows) {
+    const name=normalise(row.name);
+    const email=row.work_email.toLowerCase();
+    const profiles=state.directory.filter(p=>p.active && normalise(p.name)===name && (!email || p.email.toLowerCase()===email));
+    if (name && counts.get(name)===1 && profiles.length===1) matched.push({...row,id:profiles[0].id});
+    else skipped.push(row.name || 'Missing name');
+  }
+  const fields={title:'Job title',phone:'Mobile',personal_email:'Personal email',home_address:'Home address',emergency_name:'Emergency contact'};
+  const preview=matched.length?table(['Import','Staff profile','Fields in export'],matched.map(row=>td(
+    '<input type="checkbox" name="import_profile" value="'+esc(row.id)+'" aria-label="Import '+esc(row.name)+'" checked>',
+    nameCell(row.name,person(row.id).email),esc(Object.entries(fields).filter(([key])=>row[key]).map(([,label])=>label).join(', ') || 'None'))))
+    : '<p>No unambiguous matches with active profiles.</p>';
+  modal('Review BrightHR Import','<p class="hint">Check the profile matches before importing. Only blank fields are filled.</p>'+preview+
+    (skipped.length?'<p class="hint">Skipped because the name and any supplied work email did not match one active profile: '+esc(skipped.join(', '))+'</p>':''),
+  matched.length?async form=>{
+    const selected=new Set(form.getAll('import_profile'));
+    const rows=matched.filter(row=>selected.has(row.id));
+    if (!rows.length) throw new Error('Select at least one profile to import.');
+    const {processed}=await send('/api/people/import-details',{rows});
+    return {message:`BrightHR import completed for ${processed} ${processed===1?'profile':'profiles'}.`};
+  }:null,'Import Selected Profiles');
+}
+function brightHrImportForm() {
+  modal('Import BrightHR CSV','<p class="hint">Choose the Employees report to preview matches with existing staff profiles.</p>'+
+    field('Employees CSV','<input type="file" id="brighthr-csv" accept=".csv,text/csv">'));
+  const picker=$('#brighthr-csv');
+  picker.addEventListener('change',async()=>{
+    const file=picker.files[0];
+    if (!file) return;
+    try {
+      if (file.size>256000) throw new Error('Choose a CSV smaller than 256 KB.');
+      const rows=brightHrRows(await file.text());
+      if (!rows.length || rows.length>50) throw new Error('Choose an Employees report containing 1 to 50 rows.');
+      if (picker.isConnected && $('#dialog').open) previewBrightHrImport(rows);
+    } catch(error) {
+      if (!picker.isConnected || !$('#dialog').open) return;
+      const notice=$('#dialog-error');
+      notice.textContent=error.message;
+      notice.hidden=false;
+      picker.value='';
+    }
+  });
+}
 function enableLoginForm(p) {
   modal('Enable Login',details([['Staff member',p.name],['Work email',p.email]])+
     '<p class="hint">This does not send an email. Tell the staff member to choose Set Up or Reset Password on the Team HUB sign-in page when they are ready.</p>',
@@ -1451,6 +1540,7 @@ document.addEventListener('click',event=>{
     'profile-timesheets':()=>{timesheetPerson=manager()?id:''; location.hash='timesheets';},
     'contact-edit':()=>contactForm(id),
     'person-new':()=>personForm(),'person-edit':()=>personForm(person(id)),'allowance-edit':()=>allowanceForm(id),
+    'people-import':()=>brightHrImportForm(),
     'person-login':()=>enableLoginForm(person(id)),
     'allowance-history':()=>showAllowanceHistory(id),
     'sick-new':()=>sicknessForm(),'sick-edit':()=>sicknessForm(state.sickness.find(r=>r.id===id)),

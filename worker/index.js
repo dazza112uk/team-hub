@@ -268,10 +268,7 @@ function phoneField(value,label) {
     'Enter a valid '+label.toLowerCase()+'.');
   return phone;
 }
-async function saveContact(db, actor, body) {
-  const id = body.person_id || actor.id;
-  requireValue(id===actor.id || actor.role==='admin','You cannot edit these contact details.',403);
-  const person = id===actor.id ? actor : await findPerson(db,id);
+function contactFields(body) {
   const phone = phoneField(body.phone,'Phone number');
   const email = field(body.personal_email,254,'Personal email',true);
   const address = field(body.home_address,500,'Home address',true);
@@ -281,12 +278,58 @@ async function saveContact(db, actor, body) {
   requireValue(!email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),'Enter a valid personal email.');
   requireValue(!emergencyName && !relationship && !emergencyPhone || emergencyName && emergencyPhone,
     'Enter both a name and phone number for the emergency contact.');
+  return [phone,email,address,emergencyName,relationship,emergencyPhone];
+}
+async function saveContact(db, actor, body) {
+  const id = body.person_id || actor.id;
+  requireValue(id===actor.id || actor.role==='admin','You cannot edit these contact details.',403);
+  const person = id===actor.id ? actor : await findPerson(db,id);
   await run(db,`INSERT INTO staff_contact(person_id,phone,personal_email,home_address,emergency_name,emergency_relationship,emergency_phone)
     VALUES(?,?,?,?,?,?,?) ON CONFLICT(person_id) DO UPDATE SET phone=excluded.phone,personal_email=excluded.personal_email,
     home_address=excluded.home_address,emergency_name=excluded.emergency_name,
     emergency_relationship=excluded.emergency_relationship,emergency_phone=excluded.emergency_phone`,
-    person.id,phone,email,address,emergencyName,relationship,emergencyPhone);
+    person.id,...contactFields(body));
   return {};
+}
+async function importStaffDetails(db, actor, body) {
+  requireValue(actor.role==='admin','Only HR administrators can import staff details.',403);
+  const rows=body.rows;
+  requireValue(Array.isArray(rows) && rows.length>0 && rows.length<=50,'Select up to 50 staff profiles.');
+  const ids=new Set();
+  const statements=[];
+  const emptyEmergency="COALESCE(staff_contact.emergency_name,'')='' AND COALESCE(staff_contact.emergency_phone,'')='' AND COALESCE(staff_contact.emergency_relationship,'')=''";
+  const normalise=name=>name.trim().replace(/\s+/g,' ').toLowerCase();
+  for (const row of rows) {
+    requireValue(row && typeof row==='object' && !Array.isArray(row),'Invalid staff import row.');
+    const person=await findPerson(db,field(row.id,100,'Staff profile'));
+    requireValue(!ids.has(person.id),'A staff profile was selected twice.');
+    ids.add(person.id);
+    const workEmail=field(row.work_email,254,'Work email',true).toLowerCase();
+    requireValue(person.active && normalise(person.name)===normalise(field(row.name,100,'Employee name')) &&
+      (!workEmail || person.email.toLowerCase()===workEmail),
+      'A staff profile has changed. Review the import again.',409);
+    try {
+      const title=field(row.title,100,'Job title',true);
+      const contact=contactFields(row);
+      if (title) statements.push(sql(db,"UPDATE people SET title=? WHERE id=? AND name=? AND email=? AND active=1 AND COALESCE(title,'')=''",title,person.id,person.name,person.email));
+      if (contact.some(Boolean)) statements.push(sql(db,`INSERT INTO staff_contact
+        (person_id,phone,personal_email,home_address,emergency_name,emergency_relationship,emergency_phone)
+        SELECT id,?,?,?,?,?,? FROM people WHERE id=? AND name=? AND email=? AND active=1
+        ON CONFLICT(person_id) DO UPDATE SET
+          phone=COALESCE(NULLIF(staff_contact.phone,''),excluded.phone),
+          personal_email=COALESCE(NULLIF(staff_contact.personal_email,''),excluded.personal_email),
+          home_address=COALESCE(NULLIF(staff_contact.home_address,''),excluded.home_address),
+          emergency_name=CASE WHEN ${emptyEmergency} THEN excluded.emergency_name ELSE staff_contact.emergency_name END,
+          emergency_relationship=CASE WHEN ${emptyEmergency} THEN excluded.emergency_relationship ELSE staff_contact.emergency_relationship END,
+          emergency_phone=CASE WHEN ${emptyEmergency} THEN excluded.emergency_phone ELSE staff_contact.emergency_phone END`,
+        ...contact,person.id,person.name,person.email));
+    } catch(error) {
+      if (error instanceof InputError) throw new InputError(`${person.name}: ${error.message}`,error.status);
+      throw error;
+    }
+  }
+  if (statements.length) await db.batch(statements);
+  return {processed:rows.length};
 }
 function allowanceYear(value) {
   const year = Number(value);
@@ -899,7 +942,7 @@ async function timeCorrectionHistory(db,actor,params) {
 }
 
 const actions = {
-  '/api/people':savePerson, '/api/allowance':saveAllowance, '/api/policy':savePolicy,
+  '/api/people':savePerson, '/api/people/import-details':importStaffDetails, '/api/allowance':saveAllowance, '/api/policy':savePolicy,
   '/api/leave':requestLeave, '/api/leave/status':decideLeave, '/api/sickness':saveSickness,
   '/api/meetings':saveMeeting, '/api/timesheets':clockAction, '/api/profile/contact':saveContact,
   '/api/timesheets/lateness':saveLateness, '/api/timesheets/issue':fileTimeIssue,

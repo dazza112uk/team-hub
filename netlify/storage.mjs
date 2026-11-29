@@ -3,13 +3,16 @@ import { getStore } from '@netlify/blobs';
 
 export function database(client) {
   return {
+    batch: statements=>client.batch(statements.map(statement=>statement.query),'write'),
     prepare(sql) {
       return {
         bind(...args) {
+          const query={sql,args};
           async function execute() {
-            return client.execute({sql,args});
+            return client.execute(query);
           }
           return {
+            query,
             all: async()=>({results:(await execute()).rows}),
             first: async()=>(await execute()).rows[0] ?? null,
             run: async()=>({meta:{changes:(await execute()).rowsAffected}})
