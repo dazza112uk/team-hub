@@ -1281,33 +1281,49 @@ function brightHrRows(text) {
 }
 function previewBrightHrImport(rows) {
   const normalise=name=>name.trim().replace(/\s+/g,' ').toLowerCase();
-  const counts=new Map();
-  for (const row of rows) counts.set(normalise(row.name),(counts.get(normalise(row.name)) || 0)+1);
-  const matched=[], skipped=[];
+  const names=new Map(), emails=new Map();
+  for (const row of rows) {
+    const name=normalise(row.name), email=row.work_email.toLowerCase();
+    names.set(name,(names.get(name) || 0)+1);
+    if (email) emails.set(email,(emails.get(email) || 0)+1);
+  }
+  const candidates=[], skipped=[];
   for (const row of rows) {
     const name=normalise(row.name);
     const email=row.work_email.toLowerCase();
-    const profiles=state.directory.filter(p=>p.active && normalise(p.name)===name && (!email || p.email.toLowerCase()===email));
-    if (name && counts.get(name)===1 && profiles.length===1) matched.push({...row,id:profiles[0].id});
+    const namesakes=state.directory.filter(p=>normalise(p.name)===name);
+    const valid=name && names.get(name)===1 && (!email || emails.get(email)===1);
+    const [profile]=namesakes;
+    if (valid && namesakes.length===1 && profile.active && (!email || profile.email.toLowerCase()===email)) {
+      candidates.push({...row,id:profile.id});
+    } else if (valid && !namesakes.length && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
+      !state.directory.some(p=>p.email.toLowerCase()===email)) candidates.push(row);
     else skipped.push(row.name || 'Missing name');
   }
   const fields={title:'Job title',phone:'Mobile',personal_email:'Personal email',home_address:'Home address',emergency_name:'Emergency contact'};
-  const preview=matched.length?table(['Import','Staff profile','Fields in export'],matched.map(row=>td(
-    '<input type="checkbox" name="import_profile" value="'+esc(row.id)+'" aria-label="Import '+esc(row.name)+'" checked>',
-    nameCell(row.name,person(row.id).email),esc(Object.entries(fields).filter(([key])=>row[key]).map(([,label])=>label).join(', ') || 'None'))))
-    : '<p>No unambiguous matches with active profiles.</p>';
-  modal('Review BrightHR Import','<p class="hint">Check the profile matches before importing. Only blank fields are filled.</p>'+preview+
-    (skipped.length?'<p class="hint">Skipped because the name and any supplied work email did not match one active profile: '+esc(skipped.join(', '))+'</p>':''),
-  matched.length?async form=>{
+  const preview=candidates.length?table(['Import','Staff profile','Fields in export','Action'],candidates.map((row,index)=>td(
+    '<input type="checkbox" name="import_profile" value="'+index+'" aria-label="Import '+esc(row.name)+'" checked>',
+    nameCell(row.name,row.id?person(row.id).email:row.work_email),
+    esc(Object.entries(fields).filter(([key])=>row[key]).map(([,label])=>label).join(', ') || 'None'),
+    row.id?'Fill blank fields':'<strong>New profile</strong>'+
+      field('Role',select('import_role_'+index,[['staff','Staff'],['manager','Line manager']],'staff'))+
+      field('Brand',select('import_brand_'+index,brandNames.map(brand=>[brand,brand]),brandNames[0])))))
+    : '<p>No profiles can be imported from this file.</p>';
+  const created=candidates.filter(row=>!row.id).length;
+  modal('Review BrightHR Import','<p class="hint">'+created+' new '+(created===1?'profile':'profiles')+' found. Existing profiles keep their current details, and only blank fields are filled.'+
+    (created?' New profiles default to Monday to Friday. Check their role and brand below. No invitations are sent.':'')+'</p>'+preview+
+    (skipped.length?'<p class="hint">Skipped because a name or work email was missing, duplicated, or conflicted with a profile: '+esc(skipped.join(', '))+'</p>':''),
+  candidates.length?async form=>{
     const selected=new Set(form.getAll('import_profile'));
-    const rows=matched.filter(row=>selected.has(row.id));
+    const rows=candidates.flatMap((row,index)=>selected.has(String(index))
+      ? [{...row,role:form.get('import_role_'+index),brand:form.get('import_brand_'+index)}] : []);
     if (!rows.length) throw new Error('Select at least one profile to import.');
-    const {processed}=await send('/api/people/import-details',{rows});
-    return {message:`BrightHR import completed for ${processed} ${processed===1?'profile':'profiles'}.`};
+    const result=await send('/api/people/import-details',{rows});
+    return {message:`BrightHR import complete. ${result.created} created and ${result.processed-result.created} existing profiles processed.`};
   }:null,'Import Selected Profiles');
 }
 function brightHrImportForm() {
-  modal('Import BrightHR CSV','<p class="hint">Choose the Employees report to preview matches with existing staff profiles.</p>'+
+  modal('Import BrightHR CSV','<p class="hint">Choose the Employees report to preview new and existing profiles. New profiles need a work email.</p>'+
     field('Employees CSV','<input type="file" id="brighthr-csv" accept=".csv,text/csv">'));
   const picker=$('#brighthr-csv');
   picker.addEventListener('change',async()=>{

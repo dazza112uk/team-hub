@@ -295,23 +295,44 @@ async function importStaffDetails(db, actor, body) {
   requireValue(actor.role==='admin','Only HR administrators can import staff details.',403);
   const rows=body.rows;
   requireValue(Array.isArray(rows) && rows.length>0 && rows.length<=50,'Select up to 50 staff profiles.');
-  const ids=new Set();
+  const people=await all(db,'SELECT id,name,email,active FROM people');
+  const byId=new Map(people.map(person=>[person.id,person]));
+  const existingEmails=new Set(people.map(person=>person.email.toLowerCase()));
+  const selectedEmails=new Set();
+  const selectedNames=new Set();
   const statements=[];
+  let created=0;
   const emptyEmergency="COALESCE(staff_contact.emergency_name,'')='' AND COALESCE(staff_contact.emergency_phone,'')='' AND COALESCE(staff_contact.emergency_relationship,'')=''";
   const normalise=name=>name.trim().replace(/\s+/g,' ').toLowerCase();
   for (const row of rows) {
     requireValue(row && typeof row==='object' && !Array.isArray(row),'Invalid staff import row.');
-    const person=await findPerson(db,field(row.id,100,'Staff profile'));
-    requireValue(!ids.has(person.id),'A staff profile was selected twice.');
-    ids.add(person.id);
+    const id=field(row.id,100,'Staff profile',true);
+    const name=field(row.name,100,'Employee name');
     const workEmail=field(row.work_email,254,'Work email',true).toLowerCase();
-    requireValue(person.active && normalise(person.name)===normalise(field(row.name,100,'Employee name')) &&
-      (!workEmail || person.email.toLowerCase()===workEmail),
-      'A staff profile has changed. Review the import again.',409);
+    const person=id?byId.get(id):{id:uuid(),name,email:workEmail};
+    if (id) {
+      requireValue(person?.active && normalise(person.name)===normalise(name) &&
+        (!workEmail || person.email.toLowerCase()===workEmail),
+        'A staff profile has changed. Review the import again.',409);
+    } else {
+      requireValue(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(workEmail),`${name}: Enter a valid work email.`);
+      requireValue(!existingEmails.has(workEmail) && !people.some(p=>normalise(p.name)===normalise(name)),
+        'A staff profile already exists for this name or work email. Review the import again.',409);
+      requireValue(BRANDS.includes(row.brand) && ['manager','staff'].includes(row.role),`${name}: Select a valid brand and role.`);
+    }
+    const email=person.email.toLowerCase();
+    requireValue(!selectedEmails.has(email),'A work email was selected twice.');
+    requireValue(!selectedNames.has(normalise(name)),'An employee name was selected twice.');
+    selectedEmails.add(email);
+    selectedNames.add(normalise(name));
     try {
       const title=field(row.title,100,'Job title',true);
       const contact=contactFields(row);
-      if (title) statements.push(sql(db,"UPDATE people SET title=? WHERE id=? AND name=? AND email=? AND active=1 AND COALESCE(title,'')=''",title,person.id,person.name,person.email));
+      if (!id) {
+        statements.push(sql(db,'INSERT INTO people(id,email,name,title,brand,role) VALUES(?,?,?,?,?,?)',
+          person.id,person.email,name,title,row.brand,row.role));
+        created++;
+      } else if (title) statements.push(sql(db,"UPDATE people SET title=? WHERE id=? AND name=? AND email=? AND active=1 AND COALESCE(title,'')=''",title,person.id,person.name,person.email));
       if (contact.some(Boolean)) statements.push(sql(db,`INSERT INTO staff_contact
         (person_id,phone,personal_email,home_address,emergency_name,emergency_relationship,emergency_phone)
         SELECT id,?,?,?,?,?,? FROM people WHERE id=? AND name=? AND email=? AND active=1
@@ -328,8 +349,16 @@ async function importStaffDetails(db, actor, body) {
       throw error;
     }
   }
-  if (statements.length) await db.batch(statements);
-  return {processed:rows.length};
+  if (statements.length) {
+    try { await db.batch(statements); }
+    catch (error) {
+      if (String(error.message).includes('UNIQUE constraint failed: people.email')) {
+        throw new InputError('A work email was added while the import was open. Review the CSV again.',409);
+      }
+      throw error;
+    }
+  }
+  return {processed:rows.length,created};
 }
 function allowanceYear(value) {
   const year = Number(value);
