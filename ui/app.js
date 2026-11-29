@@ -483,10 +483,12 @@ function profile() {
       link('View sample profile','/demo#profile','small')+'</div>' : '';
   const photoAction = !p.photo_key && (own || admin())
     ? button('Add Profile Photo','profile-photo',{kind:'small',id:p.id}) : '';
+  const loginAction = staging && admin() && !own && p.active
+    ? (p.login_linked ? badge('Login Enabled') : button('Enable Login','person-login',{id:p.id})) : '';
   const header = '<div class="profile-summary"><div class="profile-identity">'+avatar(p)+
     '<div><p class="profile-label">'+(own?'My Profile':'Staff Profile')+'</p><h1>'+esc(p.name)+'</h1>'+
     '<p class="profile-role">'+esc([p.title,p.brand].filter(Boolean).join(' · '))+'</p>'+photoAction+'</div></div>'+
-    '<div class="actions">'+(!own?link('Back to People','#people'):'')+timesheetLink+logLateness+topActions+'</div></div>';
+    '<div class="actions">'+(!own?link('Back to People','#people'):'')+loginAction+timesheetLink+logLateness+topActions+'</div></div>';
   const nav = '<div class="profile-tabs" aria-label="Profile sections">'+tabs.map(([key,name])=>
     '<button type="button" data-action="profile-tab" data-id="'+key+'" aria-pressed="'+(profileTab===key)+'">'+esc(name)+'</button>'
   ).join('')+'</div>';
@@ -1069,6 +1071,7 @@ async function send(path,body,method='POST') {
   const r=await fetch(path,options);
   const payload=await r.json();
   if(!r.ok) throw new Error(payload.error || 'This change could not be saved.');
+  return payload;
 }
 function modal(heading,markup,commit=null,submitLabel='Save',customHeading=false) {
   const dialog=$('#dialog');
@@ -1234,6 +1237,17 @@ function personForm(p={}) {
     jsonCommit('/api/people',form=>({...formData(form),id:p.id,workdays:form.getAll('workdays').join(''),
       work_hours:Object.fromEntries(weekdays.map(([day])=>[day,form.get('work_hours_'+day)]))
     }),'Staff profile saved'));
+}
+function enableLoginForm(p) {
+  modal('Enable Login',details([['Staff member',p.name],['Work email',p.email]])+
+    '<p class="hint">This does not send an email. Tell the staff member to choose Set Up or Reset Password on the Team HUB sign-in page when they are ready.</p>',
+  async ()=>{
+    const {status}=await send('/api/people/login',{id:p.id});
+    if (status==='pending') {
+      throw new Error('This person already has a pending invitation. They can use the email they already received.');
+    }
+    return {message:'Login enabled. No invitation sent.'};
+  },'Enable Login');
 }
 const allowanceKinds = {opening:'Opening allowance',carry_over:'Carry-over',manual:'Manual adjustment'};
 const annualDays = (value,measure) => value==null ? 'Not set' : unit(value,measure);
@@ -1437,6 +1451,7 @@ document.addEventListener('click',event=>{
     'profile-timesheets':()=>{timesheetPerson=manager()?id:''; location.hash='timesheets';},
     'contact-edit':()=>contactForm(id),
     'person-new':()=>personForm(),'person-edit':()=>personForm(person(id)),'allowance-edit':()=>allowanceForm(id),
+    'person-login':()=>enableLoginForm(person(id)),
     'allowance-history':()=>showAllowanceHistory(id),
     'sick-new':()=>sicknessForm(),'sick-edit':()=>sicknessForm(state.sickness.find(r=>r.id===id)),
     'sick-notes':()=>{

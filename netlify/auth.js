@@ -7,7 +7,7 @@ const modes={
   signIn:{heading:'Sign In to Team HUB',help:'Use your work email and Team HUB password.',action:'Sign In'},
   invite:{heading:'Set Your Password',help:'Create a password with at least 12 characters.',action:'Set Password'},
   recover:{heading:'Reset Your Password',help:'Choose a new password with at least 12 characters.',action:'Reset Password'},
-  forgot:{heading:'Forgot Your Password?',help:'Enter your work email to request a reset link.',action:'Send Reset Link'}
+  forgot:{heading:'Set Up or Reset Your Password',help:'Enter your work email to request a password link.',action:'Send Password Link'}
 };
 let token='';
 function show(mode) {
@@ -20,7 +20,7 @@ function show(mode) {
     (password?'<label class="field"><span>Password</span><input name="password" type="password" maxlength="128" '+
       (newPassword?'autocomplete="new-password" minlength="12"':'autocomplete="current-password"')+' required></label>':'')+
     '<button class="button primary" type="submit">'+action+'</button></form>'+
-    '<button class="button auth-secondary" type="button">'+(mode==='signIn'?'Forgot Password?':'Back to Sign In')+'</button>'+
+    '<button class="button auth-secondary" type="button">'+(mode==='signIn'?'Set Up or Reset Password':'Back to Sign In')+'</button>'+
     '<p role="status"></p></section>';
   const form=area.querySelector('form');
   const feedback=area.querySelector('[role=status]');
@@ -40,7 +40,7 @@ function show(mode) {
       if (mode==='recover') await recoverPassword(token,fields.get('password'));
       if (mode==='forgot') {
         await requestPasswordRecovery(fields.get('email')).catch(()=>{});
-        feedback.textContent='If this email has an account, a reset link will be sent.';
+        feedback.textContent='If this email has an enabled account, a password link will be sent.';
       } else {
         form.reset();
         location.replace('/');

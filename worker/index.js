@@ -151,8 +151,9 @@ async function snapshot(db, actor, params) {
     : {filter:'(r.person_id!=? OR r.shared=1)',args:[actor.id]};
   const [directory, balances, leave, calendar, sickness, meetings, documents] = await Promise.all([
     all(db,`SELECT p.id,p.email,p.name,p.title,p.brand,p.role,p.manager_id,p.workdays,p.active,p.start_date,p.work_hours,p.photo_key,
-        m.name AS manager_name FROM people p LEFT JOIN people m ON p.manager_id=m.id
-        WHERE ${people.filter} ORDER BY p.active DESC,p.name`,...people.args),
+        m.name AS manager_name, CASE WHEN ? AND p.user_id IS NOT NULL THEN 1 ELSE 0 END AS login_linked
+        FROM people p LEFT JOIN people m ON p.manager_id=m.id
+        WHERE ${people.filter} ORDER BY p.active DESC,p.name`,Number(actor.role==='admin'),...people.args),
     all(db,`SELECT p.id,a.unit,a.basis,a.total_days AS entitlement,a.opening_days,COALESCE(a.carry_over,0) AS carry_over,COALESCE(a.manual,0) AS manual,
         COALESCE(SUM(CASE WHEN r.status='Approved' THEN COALESCE(r.annual_hours,r.days) ELSE 0 END),0) AS booked,
         COALESCE(SUM(CASE WHEN r.status='Pending' THEN COALESCE(r.annual_hours,r.days) ELSE 0 END),0) AS pending
@@ -234,6 +235,25 @@ async function savePerson(db, actor, body) {
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`,id,email,name,title,brand,role,manager,workdays,active,start,workHours);
   }
   return {id};
+}
+async function enableStaffLogin(env, actor, body) {
+  requireValue(actor.role==='admin','Only HR administrators can enable staff logins.',403);
+  requireValue(env.provisionLogin,'Login setup is unavailable on this deployment.',503);
+  const person=await findPerson(env.DB,field(body.id,100,'Staff profile'));
+  requireValue(person.active,'Activate this staff profile before enabling login.',409);
+  if (person.user_id) return {status:'enabled'};
+
+  const account=await env.provisionLogin(person.email);
+  requireValue(account?.id && account.email?.toLowerCase()===person.email,
+    'The login account could not be verified. Try again shortly.',502);
+  if (!account.confirmedAt) return {status:'pending'};
+
+  const userId='netlify:'+account.id;
+  const result=await run(env.DB,`UPDATE people SET user_id=?
+    WHERE id=? AND email=? AND active=1 AND (user_id IS NULL OR user_id=?)`,
+    userId,person.id,person.email,userId);
+  requireValue(result.meta.changes,'The profile changed during setup. Reopen it and check the work email.',409);
+  return {status:'enabled'};
 }
 async function readContact(db, actor, id) {
   const person = id && id!==actor.id ? await findPerson(db,id) : actor;
@@ -942,13 +962,14 @@ export default {
       if (file) return await fileAccess(request,env,actor,file[1]);
       requireValue(request.method==='POST','Method not allowed.',405);
       if (path==='/api/documents') return response(await uploadDocument(request,env,actor),201);
-      requireValue(Object.hasOwn(actions,path),'Page not found.',404);
+      requireValue(path==='/api/people/login' || Object.hasOwn(actions,path),'Page not found.',404);
       requireValue(request.headers.get('Content-Type')?.startsWith('application/json'),'Send JSON records.');
       const raw = await request.text();
       requireValue(raw.length<32000,'The record is too large.',413);
       let body;
       try { body=JSON.parse(raw); } catch { throw new InputError('This record could not be read.'); }
       requireValue(body && typeof body==='object' && !Array.isArray(body),'Send a valid record.');
+      if (path==='/api/people/login') return response(await enableStaffLogin(env,actor,body));
       return response(await actions[path](env.DB,actor,body));
     } catch (error) {
       if (error instanceof InputError) return response({error:error.message},error.status);
