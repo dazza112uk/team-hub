@@ -1,20 +1,21 @@
 import { getUser,login,logout,acceptInvite,recoverPassword,requestPasswordRecovery } from '@netlify/identity';
 
-const area=document.querySelector('#auth');
+const shell=document.querySelector('#auth');
+const area=shell.querySelector('.auth-content');
 const app=document.querySelector('.app');
 const modes={
-  signIn:{heading:'Sign In to Team HUB',action:'Sign In'},
-  invite:{heading:'Set Your Password',action:'Set Password'},
-  recover:{heading:'Reset Your Password',action:'Reset Password'},
-  forgot:{heading:'Forgot Your Password?',action:'Send Reset Link'}
+  signIn:{heading:'Sign In to Team HUB',help:'Use your work email and Team HUB password.',action:'Sign In'},
+  invite:{heading:'Set Your Password',help:'Create a password with at least 12 characters.',action:'Set Password'},
+  recover:{heading:'Reset Your Password',help:'Choose a new password with at least 12 characters.',action:'Reset Password'},
+  forgot:{heading:'Forgot Your Password?',help:'Enter your work email to request a reset link.',action:'Send Reset Link'}
 };
 let token='';
 function show(mode) {
-  const {heading,action}=modes[mode];
+  const {heading,help,action}=modes[mode];
   const email=mode==='signIn' || mode==='forgot';
   const password=mode!=='forgot';
   const newPassword=mode==='invite' || mode==='recover';
-  area.innerHTML='<section class="auth-card"><h1>'+heading+'</h1><form>'+
+  area.innerHTML='<section class="auth-card"><h1>'+heading+'</h1><p class="auth-help">'+help+'</p><form>'+
     (email?'<label class="field"><span>Work Email</span><input name="email" type="email" autocomplete="username" maxlength="254" required></label>':'')+
     (password?'<label class="field"><span>Password</span><input name="password" type="password" maxlength="128" '+
       (newPassword?'autocomplete="new-password" minlength="12"':'autocomplete="current-password"')+' required></label>':'')+
@@ -74,11 +75,11 @@ async function start() {
     location.replace('/?signin=1');
   });
   app.hidden=false;
-  area.hidden=true;
+  shell.hidden=true;
   await import('/app.js');
 }
 start().catch(()=>{
   app.hidden=true;
-  area.hidden=false;
+  shell.hidden=false;
   show('signIn');
 });
