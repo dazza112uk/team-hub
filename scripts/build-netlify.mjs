@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 
-execFileSync('bash',['scripts/build.sh'],{stdio:'inherit'});
+await mkdir('dist/server',{recursive:true});
+execFileSync(process.execPath,['scripts/embed.mjs'],{stdio:'inherit'});
 const out='dist/netlify-public';
 await mkdir(out,{recursive:true});
 await Promise.all(['style.css','coalesce-group-logo.webp','fonts'].map(
