@@ -7,7 +7,7 @@ export const config = {path:'/api/*'};
 export default async function handler(request) {
   try {
     const user=await getUser();
-    if (!user?.id || !user.email || !user.confirmedAt) {
+if (!user?.id || !user.email) {
       return Response.json({error:'Sign in with your work email to open Team HUB.'},
         {status:401,headers:{'Cache-Control':'no-store'}});
     }
